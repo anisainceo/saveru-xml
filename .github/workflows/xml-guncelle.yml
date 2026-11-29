@@ -33,6 +33,7 @@ jobs:
       - name: Toptancı XML'ini dönüştür
         env:
           KAYNAK_URL: ${{ secrets.KAYNAK_URL }}
+          TICIMAX_WS_KODU: ${{ secrets.TICIMAX_WS_KODU }}   # HAS kurunu okumak için
           CIKTI_KLASOR: yayin
           RAPOR_KLASOR: rapor
         run: python3 donustur.py

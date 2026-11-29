@@ -19,8 +19,18 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 KAYNAK_URL = os.environ.get("KAYNAK_URL")  # toptancı linki, GitHub'da gizli (secret) olarak saklanır
-HAS_CARPANI = 0.995      # indirimli fiyat (müşterinin ödediği) = gram × 0,995 has; TL'ye Ticimax HAS kuruyla çevirir
+# Fiyat (30.11.2026): toptancının (Egoldia) kendi satış fiyatı esas alınır, fiyatlar Egoldia ile aynı olsun.
+#   Faprika XML her varyasyonda Price = Egoldia satış fiyatı (TL) verir; işçilik bunun içinde.
+#   Price    (Egoldia satış fiyatı, TL)        → IndirimliFiyat (müşterinin ödediği)
+#   SatisFiyati (üstü çizili) = IndirimliFiyat × 1,25 → etikette %20 indirim (Egoldia'nın OldPrice'ı kullanılmaz)
+#   Ticimax'te fiyatlar HAS cinsinden tutulduğu için Price, Ticimax HAS kuruna bölünür;
+#   Ticimax sitede aynı kurla çarpıp TL gösterir → TL fiyat Egoldia ile aynı çıkar.
+#   arayüz gram (Specifications "Gram") yalnızca müşteriye gösterilir: Özel Alan 1 + ürün detayı
+#   Ticimax HAS kurunu web servisinden (SelectParaBirimi) okuruz; böylece Saveru TL fiyatı = Egoldia TL fiyatı,
+#   sonrasında da Ticimax HAS kuru güncellendikçe altınla birlikte değişir.
 SATIS_CARPANI = 1.25     # üstü çizili satış fiyatı = indirimli × 1,25 → etikette %20 indirim görünür
+UYE_KODU = os.environ.get("TICIMAX_WS_KODU", "").strip()
+TICIMAX_SERVIS = os.environ.get("TICIMAX_SERVIS", "https://www.saveru.com.tr/Servis/UrunServis.svc")
 PARA_BIRIMI = "HAS"
 MARKA = "Saveru"
 STOK_KODU_ONEK = "CA-"   # dükkan ürünlerinden ayırt etmek için
@@ -138,13 +148,45 @@ def haric_marka(p):
     return ""
 
 
-def donustur(kaynak_xml):
+def has_kuru_oku():
+    """Ticimax Döviz Kurları'ndaki HAS kurunu (TL) döndürür. HAS_KURU ortam değişkeni verilirse onu kullanır."""
+    elle = os.environ.get("HAS_KURU", "").strip()
+    if elle:
+        return sayi(elle)
+    if not UYE_KODU:
+        sys.exit("TICIMAX_WS_KODU tanımlı değil; HAS kuru okunamadı, fiyat hesaplanamaz.")
+    zarf = ('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>'
+            '<SelectParaBirimi xmlns="http://tempuri.org/">'
+            f'<UyeKodu>{html.escape(UYE_KODU)}</UyeKodu><ParaBirimiID>0</ParaBirimiID>'
+            '</SelectParaBirimi></s:Body></s:Envelope>').encode("utf-8")
+    istek = urllib.request.Request(TICIMAX_SERVIS, data=zarf, headers={
+        "Content-Type": "text/xml; charset=utf-8",
+        "SOAPAction": '"http://tempuri.org/IUrunServis/SelectParaBirimi"'})
+    with urllib.request.urlopen(istek, timeout=60) as yanit:
+        kok = ET.fromstring(yanit.read())
+    kurlar = {}
+    for e in kok.iter():
+        if e.tag.endswith("}ParaBirimi"):
+            alan = {c.tag.rsplit("}", 1)[-1]: (c.text or "") for c in e}
+            kurlar[alan.get("DovizKodu", "").upper()] = (sayi(alan.get("Kur")), alan.get("Tanim", ""))
+    print("Ticimax para birimleri:", {k: v[0] for k, v in kurlar.items()})
+    for kod in (PARA_BIRIMI, "HH_T", "HH"):
+        if kurlar.get(kod, (0,))[0] > 0:
+            return kurlar[kod][0]
+    for kod, (kur, tanim) in kurlar.items():
+        if "HAS" in kod or "HAS" in tanim.upper():
+            if kur > 0:
+                return kur
+    sys.exit("Ticimax'te HAS kuru bulunamadı; fiyat hesaplanamaz.")
+
+
+def donustur(kaynak_xml, has_kuru):
     eslestirme = eslestirme_oku()
     bilinen = {k for k, _ in eslestirme}
     eslesmeyen = {}
     root = ET.Element("Root")
     urunler = alt(root, "Urunler")
-    sayac = {"aktarilan": 0, "yayinda_degil": 0, "gramsiz": 0, "kategorisiz": 0, "haric_ayar": 0, "haric_urun": 0}
+    sayac = {"aktarilan": 0, "yayinda_degil": 0, "gramsiz": 0, "fiyatsiz": 0, "kategorisiz": 0, "haric_ayar": 0, "haric_urun": 0}
     atlanan = []
 
     def atla(p, anahtar, neden, detay=""):
@@ -203,8 +245,12 @@ def donustur(kaynak_xml):
             if yirmiiki not in kategoriler:
                 kategoriler.append(yirmiiki)
 
-        indirimli = round(gram * HAS_CARPANI, 3)
-        satis = round(indirimli * SATIS_CARPANI, 3)
+        kombinasyonlar = list(p.find("Combinations")) or [p]
+        # Varyasyon başına Egoldia satış fiyatı (TL) → satış gram (HAS)
+        fiyatlar = [sayi(k.get("Price")) or sayi(p.get("Price")) for k in kombinasyonlar]
+        if min(fiyatlar) <= 0:
+            atla(p, "fiyatsiz", "Toptancı fiyatı (Price) yok/0", f"{tr_sayi(gram)} gr")
+            continue
 
         paragraflar = aciklama_metni(p.get("FullDescription"))
         renk = ozellik.get("Renk", "")
@@ -246,8 +292,9 @@ def donustur(kaynak_xml):
             alt(resimler, "Resim", r.get("Path"))
 
         secenekler = alt(u, "UrunSecenek")
-        kombinasyonlar = list(p.find("Combinations")) or [p]
-        for k in kombinasyonlar:
+        for k, fiyat_tl in zip(kombinasyonlar, fiyatlar):
+            indirimli = round(fiyat_tl / has_kuru, 3)          # Price → indirimli fiyat
+            satis = round(indirimli * SATIS_CARPANI, 3)        # üstü çizili = indirimli × 1,25
             s = alt(secenekler, "Secenek")
             alt(s, "VaryasyonID", k.get("Id"))
             alt(s, "StokKodu", STOK_KODU_ONEK + (k.get("Sku") or p.get("Sku")))
@@ -308,14 +355,22 @@ def main():
         if not KAYNAK_URL:
             sys.exit("KAYNAK_URL ortam değişkeni tanımlı değil.")
         kaynak = indir(KAYNAK_URL)
+    if not kaynak.lstrip().startswith(b"<"):
+        # Faprika, XML dışa aktarımı kapalı/silinmişse 200 ile düz metin döner: "Dosya bulunamadı"
+        sys.exit("Toptancı linki XML döndürmedi: "
+                 f"{kaynak[:200].decode('utf-8', 'replace').strip()!r}. Toptancının Faprika XML dışa aktarımı kapalı "
+                 "ya da link değişmiş; yeni linki KAYNAK_URL secret'ına girin.")
+    has_kuru = has_kuru_oku()
+    print(f"HAS kuru: {has_kuru} TL")
     CIKTI_KLASOR.mkdir(parents=True, exist_ok=True)
-    sayac, eslesmeyen = donustur(kaynak)
+    sayac, eslesmeyen = donustur(kaynak, has_kuru)
     if sayac["aktarilan"] < 100:
         # Toptancı boş/bozuk XML dönerse yayındaki dosyayı ezmemek için hata ver
         sys.exit(f"Çok az ürün aktarıldı ({sayac['aktarilan']}), yayın durduruldu.")
     print(f"Aktarılan ürün: {sayac['aktarilan']}")
     print(f"Toptancıda yayında olmadığı için atlanan: {sayac['yayinda_degil']}")
     print(f"Gramı olmadığı için atlanan: {sayac['gramsiz']}")
+    print(f"Toptancı fiyatı olmadığı için atlanan: {sayac['fiyatsiz']}")
     print(f"Satışa kapalı ayar ({', '.join(sorted(HARIC_AYARLAR))}) olduğu için atlanan: {sayac['haric_ayar']}")
     print(f"Kategorisi eşleşmediği için atlanan: {sayac['kategorisiz']}")
     print(f"Hariç tutulan marka (Cetaş/Ema): {sayac['haric_urun']}")
