@@ -28,6 +28,10 @@ KAYNAK_URL = os.environ.get("KAYNAK_URL")  # toptancı linki, GitHub'da gizli (s
 #   arayüz gram (Specifications "Gram") yalnızca müşteriye gösterilir: Özel Alan 1 + ürün detayı
 #   Ticimax HAS kurunu web servisinden (SelectParaBirimi) okuruz; böylece Saveru TL fiyatı = Egoldia TL fiyatı,
 #   sonrasında da Ticimax HAS kuru güncellendikçe altınla birlikte değişir.
+# 3.12.2026: Egoldia sitede Price'ı (%15 indirimli) gösterip sepette ekstra %5 uyguluyor; müşterinin ödediği
+#   sepet fiyatı = Price × 0,9428 (5 üründe ölçüldü, ör. 31.882 → 30.060 TL). Saveru'nun indirimli fiyatı
+#   bu sepet fiyatına eşit olsun: IndirimliFiyat = Price × SEPET_CARPANI ÷ HAS kuru.
+SEPET_CARPANI = 0.9428   # Egoldia sepet fiyatı / site fiyatı; Egoldia kampanyayı değiştirirse güncellenmeli
 SATIS_CARPANI = 1.25     # üstü çizili satış fiyatı = indirimli × 1,25 → etikette %20 indirim görünür
 UYE_KODU = os.environ.get("TICIMAX_WS_KODU", "").strip()
 TICIMAX_SERVIS = os.environ.get("TICIMAX_SERVIS", "https://www.saveru.com.tr/Servis/UrunServis.svc")
@@ -294,7 +298,7 @@ def donustur(kaynak_xml, has_kuru):
 
         secenekler = alt(u, "UrunSecenek")
         for k, fiyat_tl in zip(kombinasyonlar, fiyatlar):
-            indirimli = round(fiyat_tl / has_kuru, 3)          # Price → indirimli fiyat
+            indirimli = round(fiyat_tl * SEPET_CARPANI / has_kuru, 3)   # Egoldia sepet fiyatı → indirimli fiyat
             satis = round(indirimli * SATIS_CARPANI, 3)        # üstü çizili = indirimli × 1,25
             s = alt(secenekler, "Secenek")
             alt(s, "VaryasyonID", k.get("Id"))
