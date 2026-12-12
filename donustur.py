@@ -22,13 +22,13 @@ KAYNAK_URL = os.environ.get("KAYNAK_URL")  # toptancı linki, GitHub'da gizli (s
 # Fiyat (30.11.2026): toptancının (Egoldia) kendi satış fiyatı esas alınır, fiyatlar Egoldia ile aynı olsun.
 #   Faprika XML her varyasyonda Price = Egoldia satış fiyatı (TL) verir; işçilik bunun içinde.
 #   Price    (Egoldia satış fiyatı, TL)        → IndirimliFiyat (müşterinin ödediği)
-#   SatisFiyati (üstü çizili) = IndirimliFiyat × 1,25 → etikette %20 indirim (Egoldia'nın OldPrice'ı kullanılmaz)
+#   SatisFiyati (üstü çizili) = IndirimliFiyat ÷ 0,75 (≈ × 1,333) → etikette %25 indirim (12.12.2026 yılbaşı; önceki × 1,25 = %20). Egoldia OldPrice kullanılmaz
 #   Ticimax'te fiyatlar HAS cinsinden tutulduğu için Price, Ticimax HAS kuruna bölünür;
 #   Ticimax sitede aynı kurla çarpıp TL gösterir → TL fiyat Egoldia ile aynı çıkar.
 #   arayüz gram (Specifications "Gram") yalnızca müşteriye gösterilir: Özel Alan 1 + ürün detayı
 #   Ticimax HAS kurunu web servisinden (SelectParaBirimi) okuruz; böylece Saveru TL fiyatı = Egoldia TL fiyatı,
 #   sonrasında da Ticimax HAS kuru güncellendikçe altınla birlikte değişir.
-SATIS_CARPANI = 1.25     # üstü çizili satış fiyatı = indirimli × 1,25 → etikette %20 indirim görünür
+SATIS_CARPANI = 1 / 0.75  # üstü çizili satış fiyatı = indirimli ÷ 0,75 → etikette %25 indirim (önceki 1.25 = %20)
 UYE_KODU = os.environ.get("TICIMAX_WS_KODU", "").strip()
 TICIMAX_SERVIS = os.environ.get("TICIMAX_SERVIS", "https://www.saveru.com.tr/Servis/UrunServis.svc")
 PARA_BIRIMI = "HAS"
@@ -295,7 +295,7 @@ def donustur(kaynak_xml, has_kuru):
         secenekler = alt(u, "UrunSecenek")
         for k, fiyat_tl in zip(kombinasyonlar, fiyatlar):
             indirimli = round(fiyat_tl / has_kuru, 3)          # Price → indirimli fiyat
-            satis = round(indirimli * SATIS_CARPANI, 3)        # üstü çizili = indirimli × 1,25
+            satis = round(indirimli * SATIS_CARPANI, 3)        # üstü çizili = indirimli ÷ 0,75 (%25)
             s = alt(secenekler, "Secenek")
             alt(s, "VaryasyonID", k.get("Id"))
             alt(s, "StokKodu", STOK_KODU_ONEK + (k.get("Sku") or p.get("Sku")))
