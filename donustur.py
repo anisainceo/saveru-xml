@@ -46,6 +46,11 @@ HARIC_MARKA_KELIMELERI = ("cetaş", "cetas", "ema jewel", "çağla x ema", "cagl
 HARIC_KOD_DESENI = re.compile(r"^X[A-Z]{0,2}\d", re.I)
 #   4) Barkodda Cetaş öneki var: 869CTS… (X ile başlamayan Cetaş kodlarını da yakalar, ör. 37-140NAAY, Z2431NAAY)
 HARIC_BARKOD_PARCALARI = ("CTS",)
+# Pırlanta ürünler lansman kapsamı dışında (16.12.2026): ad, açıklama veya toptancı kategori yolunda
+# "pırlanta" geçen ya da adında karat bilgisi olan ürünler aktarılmaz. XML'den düşünce Ticimax
+# "XML'de Olmayanları Pasif Yap" ayarıyla sitede de pasife alınır. Satışa açılınca boş demet yap.
+HARIC_URUN_KELIMELERI = ("pırlanta", "pirlanta")
+HARIC_KARAT_DESENI = re.compile(r"\d\s*[.,]?\s*\d*\s*(karat|ct)\b", re.I)
 # Toptancı kategorisi -> Ticimax etiketi (sayfa adresi). Bu sayfalar Ticimax'te etiketle yönetiliyor;
 # ek_kategori.py etiketleri web servisiyle ürünlere yazar.
 ETIKETLER = {
@@ -149,6 +154,19 @@ def haric_marka(p):
     return ""
 
 
+def haric_pirlanta(p):
+    """Ürün pırlanta ise nedenini, değilse boş döndürür."""
+    ad = kucuk(p.get("Name"))
+    metinler = [ad, kucuk(p.findtext("Description") or p.get("Description") or "")]
+    metinler += [kucuk(c.get("Path")) for c in (p.find("Categories") or [])]
+    for w in HARIC_URUN_KELIMELERI:
+        if any(w in m for m in metinler):
+            return f"'{w}' geçiyor"
+    if HARIC_KARAT_DESENI.search(p.get("Name") or ""):
+        return "Adında karat bilgisi var"
+    return ""
+
+
 def has_kuru_oku():
     """Ticimax Döviz Kurları'ndaki HAS kurunu (TL) döndürür. HAS_KURU ortam değişkeni verilirse onu kullanır."""
     elle = os.environ.get("HAS_KURU", "").strip()
@@ -187,7 +205,7 @@ def donustur(kaynak_xml, has_kuru):
     eslesmeyen = {}
     root = ET.Element("Root")
     urunler = alt(root, "Urunler")
-    sayac = {"aktarilan": 0, "yayinda_degil": 0, "gramsiz": 0, "fiyatsiz": 0, "kategorisiz": 0, "haric_ayar": 0, "haric_urun": 0}
+    sayac = {"aktarilan": 0, "yayinda_degil": 0, "gramsiz": 0, "fiyatsiz": 0, "kategorisiz": 0, "haric_ayar": 0, "haric_urun": 0, "haric_pirlanta": 0}
     atlanan = []
 
     def atla(p, anahtar, neden, detay=""):
@@ -212,6 +230,10 @@ def donustur(kaynak_xml, has_kuru):
         neden = haric_marka(p)
         if neden:
             atla(p, "haric_urun", "Hariç tutulan marka (Cetaş/Ema/Çilek Consept)", neden)
+            continue
+        neden = haric_pirlanta(p)
+        if neden:
+            atla(p, "haric_pirlanta", "Pırlanta (lansman kapsamı dışı)", neden)
             continue
         ozellik = {s.get("Name"): s.get("Value") for s in p.find("Specifications")}
         gram = sayi(ozellik.get("Gram"))
