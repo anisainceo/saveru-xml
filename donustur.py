@@ -65,6 +65,9 @@ KLASOR = Path(__file__).resolve().parent
 CIKTI_KLASOR = Path(os.environ.get("CIKTI_KLASOR", KLASOR))
 CIKTI = CIKTI_KLASOR / "saveru-urunler.xml"
 ESLESTIRME = KLASOR / "kategori-eslestirme.csv"
+# Toptancı bütün ürünlerin rengini "Sarı" gönderiyor; doğru renk stok koduna göre buradan okunur
+# (birden çok renk "|" ile ayrılır). Listede olmayan ürün toptancının rengiyle aktarılır.
+RENK_DUZELTME = KLASOR / "renk-duzeltme.csv"
 ESLESMEYEN = CIKTI_KLASOR / "eslesmeyen-kategoriler.txt"
 # Atlanan ürün raporu yayın klasörüne (herkese açık) KONMAZ; mail ile gönderilir
 ATLANAN = Path(os.environ.get("RAPOR_KLASOR", KLASOR)) / "atlanan-urunler.csv"
@@ -167,6 +170,13 @@ def haric_pirlanta(p):
     return ""
 
 
+def renk_duzeltmeleri():
+    """{stok kodu: [renk, ...]} — toptancının yanlış gönderdiği renklerin düzeltmesi."""
+    with open(RENK_DUZELTME, encoding="utf-8", newline="") as f:
+        return {s["stok_kodu"].strip(): [r.strip() for r in s["renk"].split("|") if r.strip()]
+                for s in csv.DictReader(f, delimiter=";")}
+
+
 def has_kuru_oku():
     """Ticimax Döviz Kurları'ndaki HAS kurunu (TL) döndürür. HAS_KURU ortam değişkeni verilirse onu kullanır."""
     elle = os.environ.get("HAS_KURU", "").strip()
@@ -203,6 +213,7 @@ def donustur(kaynak_xml, has_kuru):
     eslestirme = eslestirme_oku()
     bilinen = {k for k, _ in eslestirme}
     eslesmeyen = {}
+    duzeltmeler = renk_duzeltmeleri()
     root = ET.Element("Root")
     urunler = alt(root, "Urunler")
     sayac = {"aktarilan": 0, "yayinda_degil": 0, "gramsiz": 0, "fiyatsiz": 0, "kategorisiz": 0, "haric_ayar": 0, "haric_urun": 0, "haric_pirlanta": 0}
@@ -276,7 +287,10 @@ def donustur(kaynak_xml, has_kuru):
             continue
 
         paragraflar = aciklama_metni(p.get("FullDescription"))
-        renk = ozellik.get("Renk", "")
+        renkler = [ozellik["Renk"]] if ozellik.get("Renk") else []
+        for k in kombinasyonlar:
+            renkler = duzeltmeler.get(STOK_KODU_ONEK + (k.get("Sku") or p.get("Sku") or ""), renkler)
+        renk = " ve ".join([*renkler[:1], *(r.lower() for r in renkler[1:])])
         detay = [f"<li><strong>Ayar:</strong> {ayar} Ayar</li>",
                  f"<li><strong>Gram:</strong> {tr_sayi(gram)} gr</li>"]
         if renk:
@@ -336,7 +350,7 @@ def donustur(kaynak_xml, has_kuru):
                 alt(ekozellik, "Ozellik", a.get("Value"), Tanim=tanim, Deger=a.get("Value"))
 
         teknik = alt(u, "TeknikDetaylar")
-        for tanim, deger in (("Ayar", f"{ayar} Ayar"), ("Renk", renk),
+        for tanim, deger in (("Ayar", f"{ayar} Ayar"), *(("Renk", r) for r in renkler),
                              ("Cinsiyet", ozellik.get("Cinsiyet", "")), ("Gram", f"{tr_sayi(gram)} gr")):
             if deger:
                 td = alt(teknik, "TeknikDetay")
